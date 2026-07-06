@@ -1,0 +1,609 @@
+diff --git a/data/RISCVLatency.data b/data/RISCVLatency.data
+index c5c4164..02edc9c 100644
+--- a/data/RISCVLatency.data
++++ b/data/RISCVLatency.data
+@@ -6,7 +6,7 @@
+ #             symbol will be taken, _DEFAULT_VALUE_ must be defined.
+ # The instructions are referenced in the file MSP430.cc
+ # -------------------------------------------------------------------------
+-"_DEFAULT_VALUE_" : 1
++"_DEFAULT_VALUE_" : 2
+ "li"   : 1 
+ "ret"   : 1 
+ "nop"   : 1 
+@@ -23,8 +23,9 @@
+ "remu"   : 1  
+ "remw"   : 1  
+ "remuw"   : 1  
+-"mul"   : 1  
+-"mulw"   : 1  
++"mul"   : 2  
++"mulw"   : 2  
++"mulh"   : 2  
+ "div"   : 1  
+ "divw"   : 1  
+ "sd"   : 1 
+diff --git a/src/Common/ArchitectureDependent/src/InstructionFormat.cc b/src/Common/ArchitectureDependent/src/InstructionFormat.cc
+index 03eea16..cabc4f2 100644
+--- a/src/Common/ArchitectureDependent/src/InstructionFormat.cc
++++ b/src/Common/ArchitectureDependent/src/InstructionFormat.cc
+@@ -315,7 +315,7 @@ bool rd_int::isFormat(const vector < string > &operands)
+     {
+       return false;
+     }
+-  if (!Utl::isDecNumber(operands[1]))
++  if (!Utl::isDecNumber(operands[1]) && !Utl::isHexNumber(operands[1]))
+     {
+       return false;
+     }
+@@ -1157,7 +1157,7 @@ bool rd_rs_int::isFormat(const vector < string > &operands)
+     {
+       return false;
+     }
+-  if (Utl::isDecNumber(operands[2]) == false)
++  if (!Utl::isDecNumber(operands[2]) && !Utl::isHexNumber(operands[2]))
+     {
+       return false;
+     }
+@@ -1326,7 +1326,7 @@ bool rs_int::isFormat(const vector < string > &operands)
+     {
+       return false;
+     }
+-  if (Utl::isDecNumber(operands[1]) == false)
++  if (!Utl::isDecNumber(operands[1]) && !Utl::isHexNumber(operands[1]))
+     {
+       return false;
+     }
+@@ -1428,7 +1428,7 @@ bool rds_int::isFormat(const vector < string > &operands)
+     {
+       return false;
+     }
+-  if (Utl::isDecNumber(operands[1]) == false)
++  if (!Utl::isDecNumber(operands[1]) && !Utl::isHexNumber(operands[1]))
+     {
+       return false;
+     }
+@@ -2480,6 +2480,32 @@ bool rd_addr::isFormat(const vector < string > &operands)
+   return true;
+ }
+ 
++vector < string > addr::getResourceInputs(const vector < string > &operands)
++{
++  return {};
++}
++
++vector < string > addr::getResourceOutputs(const vector < string > &operands)
++{
++  return {};
++}
++
++//--------------------------------------------
++// rd_addr : target register / integer value corresponding to an address (RISC-V)
++//--------------------------------------------
++bool addr::isFormat(const vector < string > &operands)
++{
++  if (operands.size() != 1)
++    {
++      return false;
++    }
++  if (Utl::isAddr(operands[0]) == false)
++    {
++      return false;
++    }
++  return true;
++}
++
+ //--------------------------------------------
+ // rd_rs_rounding : register source / register source
+ //--------------------------------------------
+diff --git a/src/Common/ArchitectureDependent/src/InstructionFormat.h b/src/Common/ArchitectureDependent/src/InstructionFormat.h
+index de4246d..f6484da 100755
+--- a/src/Common/ArchitectureDependent/src/InstructionFormat.h
++++ b/src/Common/ArchitectureDependent/src/InstructionFormat.h
+@@ -745,7 +745,15 @@ class rds_rdlist:public InstructionFormat {
+    vector < string > getResourceOutputs(const vector < string > &operands);
+ };
+ 
+-
++//--------------------------------------------
++//      addr  RISC-V  to be updated
++//--------------------------------------------
++class addr:public InstructionFormat {
++ public:
++  bool isFormat(const vector < string > &operands);
++   vector < string > getResourceInputs(const vector < string > &operands);
++   vector < string > getResourceOutputs(const vector < string > &operands);
++};
+ 
+ //--------------------------------------------
+ //      rd_addr  RISC-V  to be updated
+diff --git a/src/Common/ArchitectureDependent/src/ParsingStructure.h b/src/Common/ArchitectureDependent/src/ParsingStructure.h
+index fab601c..a86c36f 100644
+--- a/src/Common/ArchitectureDependent/src/ParsingStructure.h
++++ b/src/Common/ArchitectureDependent/src/ParsingStructure.h
+@@ -56,6 +56,7 @@ public:
+     string mnemonic;
+     vector<string> operands;
+     t_address addr;
++    t_address size;
+     string extra;
+     string line;
+     string asm_code;
+diff --git a/src/Common/ArchitectureDependent/src/RISCV.cc b/src/Common/ArchitectureDependent/src/RISCV.cc
+index 5374b1d..5915ffe 100644
+--- a/src/Common/ArchitectureDependent/src/RISCV.cc
++++ b/src/Common/ArchitectureDependent/src/RISCV.cc
+@@ -80,6 +80,7 @@ RISCV::RISCV(const bool is_big_endian_p, const string &dataPath)
+   formats["rs_rs_lo_hi"].insert(new rs_rs("LO, HI"));
+   formats["rs_rs"].insert(new rs_rs(""));
+   formats["rs_addr"].insert(new rs_addr());
++  formats["rd_addr"].insert(new addr());
+   formats["rd_addr"].insert(new rd_addr());
+   formats["rs_rs_addr"].insert(new rs_rs_addr());
+   formats["empty"].insert(new Empty());
+@@ -104,6 +105,7 @@ RISCV::RISCV(const bool is_big_endian_p, const string &dataPath)
+     //pseudo instruction -> translation needed for the pipeline
+     mnemonicToInstructionTypes["li"] = new Basic("alu", formats["rd_int"], new RISCV_LI(), GetLatencyDataValue("li"));     // Load immediate
+     mnemonicToInstructionTypes["ret"] = new Return("alu", formats["empty"], new RISCV_NOP(), GetLatencyDataValue("ret"));
++    mnemonicToInstructionTypes["ebreak"] = new Return("alu", formats["empty"], new RISCV_NOP(), GetLatencyDataValue("ebreak"));
+     mnemonicToInstructionTypes["nop"] = new Basic("alu", formats["empty"], new RISCV_NOP(), GetLatencyDataValue("nop"));
+     mnemonicToInstructionTypes["j"] = new UnconditionalJump("alu", formats["addr"], new RISCV_NOP(), GetLatencyDataValue("j"));
+ 
+@@ -128,6 +130,8 @@ RISCV::RISCV(const bool is_big_endian_p, const string &dataPath)
+ 
+     mnemonicToInstructionTypes["mul"]  = new Basic("alu",formats["rd_rs_rs"], new RISCV_MUL(), GetLatencyDataValue("mul"));
+     mnemonicToInstructionTypes["mulw"]  = new Basic("alu",formats["rd_rs_rs"], new RISCV_MUL(), GetLatencyDataValue("mulw"));
++    mnemonicToInstructionTypes["mulh"]  = new Basic("alu",formats["rd_rs_rs"], new RISCV_MUL(), GetLatencyDataValue("mulh"));
++    mnemonicToInstructionTypes["mulhu"]  = new Basic("alu",formats["rd_rs_rs"], new RISCV_MUL(), GetLatencyDataValue("mulhu"));
+ 
+     mnemonicToInstructionTypes["div"]  = new Basic("alu",formats["rd_rs_rs"], new RISCV_DIV(), GetLatencyDataValue("div"));
+     mnemonicToInstructionTypes["divw"]  = new Basic("alu",formats["rd_rs_rs"], new RISCV_DIV(), GetLatencyDataValue("divw"));
+@@ -192,6 +196,7 @@ RISCV::RISCV(const bool is_big_endian_p, const string &dataPath)
+     mnemonicToInstructionTypes["negw"] = new Basic("alu", formats["rd_rs"], new RISCV_NEGATE(), GetLatencyDataValue("negw"));
+ 
+     mnemonicToInstructionTypes["sll"] = new Basic("alu", formats["rd_rs_rs"],    new RISCV_SHIFT(), GetLatencyDataValue("sll"));
++    mnemonicToInstructionTypes["srl"] = new Basic("alu", formats["rd_rs_rs"],    new RISCV_SHIFT(), GetLatencyDataValue("srl"));
+     mnemonicToInstructionTypes["slli"] = new Basic("alu", formats["rd_rs_hex"],  new RISCV_SHIFT(), GetLatencyDataValue("slli"));
+     mnemonicToInstructionTypes["slliw"] = new Basic("alu", formats["rd_rs_hex"], new RISCV_SHIFT(), GetLatencyDataValue("slliw"));
+     //mnemonicToInstructionTypes["sll"] = new Basic("alu", formats["rd_rs_rs"],  new RISCV_SHIFT(), GetLatencyDataValue("sll"));
+@@ -204,9 +209,12 @@ RISCV::RISCV(const bool is_big_endian_p, const string &dataPath)
+     mnemonicToInstructionTypes["sraw"] = new Basic("alu", formats["rd_rs_rs"],   new RISCV_SHIFT(), GetLatencyDataValue("sraw"));
+     mnemonicToInstructionTypes["sra"] = new Basic("alu", formats["rd_rs_rs"],    new RISCV_SHIFT(), GetLatencyDataValue("sra"));
+ 
++    mnemonicToInstructionTypes["slt"] = new Basic("alu", formats["rd_rs_rs"],   new RISCV_SETIF(), GetLatencyDataValue("slt"));
+     mnemonicToInstructionTypes["sltu"] = new Basic("alu", formats["rd_rs_rs"],   new RISCV_SETIF(), GetLatencyDataValue("sltu")); // set to 1 if less than value
+     mnemonicToInstructionTypes["sltiu"] = new Basic("alu", formats["rd_rs_int"], new RISCV_SETIF(), GetLatencyDataValue("sltiu"));
+     mnemonicToInstructionTypes["seqz"] = new Basic("alu", formats["rd_rs"],      new RISCV_SETIF(), GetLatencyDataValue("seqz")); // set to 1 if eq 0
++    mnemonicToInstructionTypes["snez"] = new Basic("alu", formats["rd_rs"],      new RISCV_SETIF(), GetLatencyDataValue("snez"));
++    mnemonicToInstructionTypes["sgtz"] = new Basic("alu", formats["rd_rs"],      new RISCV_SETIF(), GetLatencyDataValue("sgtz"));
+     
+     // FLOATING POINT INSTRUCTIONS
+     // Conversions
+@@ -361,25 +369,20 @@ RISCV::~RISCV()
+     }
+ }
+ 
+-string RISCV::removeUselessCharacters(const string & line)
++static void removeUselessCharacters(const string & line, string & result, string & extra)
+ {
+-  string result = line;
+   for (size_t i = 0; i < line.length(); i++)	//remove useless char
+-    {
+-      if (result[i] == ':')
+-	{
+-	  result[i] = ' ';
+-	}
+-      else if (result[i] == '<')
+-	{
+-	  result[i] = ' ';
+-	}
+-      else if (result[i] == '>')
+-	{
+-	  result[i] = ' ';
+-	}
++  {
++    if (line[i] == '<') {
++      i++;
++      while (i < line.length() && line[i] != '>') {
++        extra.push_back(line[i]);
++        i++;
++      }
++    } else if (line[i] != ':') {
++      result.push_back(line[i]);
+     }
+-  return result;
++  }
+ }
+ 
+ vector < string > RISCV::splitOperands(const string & operands)
+@@ -429,11 +432,12 @@ ObjdumpFunction RISCV::parseFunction(const string & line)
+   ObjdumpFunction result;
+   result.line = line;
+ 
+-  string clean_line = removeUselessCharacters(line);
++  string clean_line;
++  removeUselessCharacters(line, clean_line, result.name);
+ 
+   string s_addr;
+   istringstream parse(clean_line);
+-  parse >> s_addr >> result.name;
++  parse >> s_addr;
+     
+   //Convert the string in hexa to an addr
+   result.addr = strtoul(s_addr.c_str(), NULL, 16);
+@@ -448,7 +452,9 @@ t_address RISCV::getJumpDestination(const ObjdumpInstruction & instr)
+   string s_addr = instr.operands[instr.operands.size() - 1];
+ 
+   //Convert the string in hexa to an addr
+-  t_address result = strtoul(s_addr.c_str(), NULL, 16);
++  char* end = NULL;
++  t_address result = strtoul(s_addr.c_str(), &end, 16);
++  assert(end == s_addr.c_str() + s_addr.size());
+   assert(result != 0 && result != ULONG_MAX);
+ 
+   return result;
+@@ -495,7 +501,7 @@ bool RISCV::isMemPattern(const string & operand)
+     }
+ 
+   //Check if offset is a positive or negative integer
+-  if (Utl::isDecNumber(offset) == false)
++  if (!Utl::isDecNumber(offset) && !Utl::isHexNumber(offset))
+     {
+       return false;
+     }
+@@ -581,18 +587,23 @@ ObjdumpInstruction RISCV::parseInstruction(const string & line)
+   ObjdumpInstruction result;
+   result.line = line;
+ 
+-  string clean_line = removeUselessCharacters(line);
++  string clean_line;
++  removeUselessCharacters(line, clean_line, result.extra);
+ 
+   string operands;
+   string s_addr;
+-  string binary_code;
++  string encoding;
+ 
+   istringstream parse(clean_line);
+-  parse >> s_addr >> binary_code >> result.mnemonic >> operands >> result.extra;
++  parse >> s_addr >> encoding >> result.mnemonic;
++  getline(parse, operands);
+ 
+   result.addr = strtoul(s_addr.c_str(), NULL, 16);
+   assert(result.addr != 0 && result.addr != ULONG_MAX);
+ 
++  result.size = encoding.length() / 2; //in bytes, binary code is in hex
++  assert(result.size == 2 || result.size == 4);
++
+   result.operands = splitOperands(operands);
+ 
+   /* check that the mnemonic is defined and the operand format is correct */
+diff --git a/src/Common/ArchitectureDependent/src/RISCV.h b/src/Common/ArchitectureDependent/src/RISCV.h
+index cd7ca34..76f17df 100644
+--- a/src/Common/ArchitectureDependent/src/RISCV.h
++++ b/src/Common/ArchitectureDependent/src/RISCV.h
+@@ -219,8 +219,6 @@ private:
+    
+     /***** Specific functions for RISCV *****/
+     
+-    /*! Removes useless characters of an objdump line*/
+-    string removeUselessCharacters(const string &line);
+ 
+ };
+ 
+diff --git a/src/Common/cfglib/src/Node.cc b/src/Common/cfglib/src/Node.cc
+index ebe4552..76071af 100755
+--- a/src/Common/cfglib/src/Node.cc
++++ b/src/Common/cfglib/src/Node.cc
+@@ -275,7 +275,7 @@ namespace cfglib {
+     // Detect use of function pointers
+     if (called == "_unknown_")
+       {
+-	if (emit_warning)
++	if (true)
+ 	  {
+ 	    std::cerr << "WARNING : a FunctionCallNode from Cfg " << this->cfg->getStringName() << " refers to a Cfg unknown offline (use of indirect calls) " << std::endl;
+ 	    std::cerr << "Creating an empty external Cfg  " << std::endl;
+@@ -283,9 +283,9 @@ namespace cfglib {
+ 	c = p->CreateNewCfg(names);
+       }
+     // Detect calls to extern functions
+-    else if (c == 0)
++    else if (!c)
+       {
+-	if (emit_warning)
++	if (true)
+ 	  {
+ 	    std::cerr << "WARNING : a FunctionCallNode refers to a not existing Cfg " << called << std::endl;
+ 	    std::cerr << "Creating an empty external Cfg (assumes callee is a library function) " << std::endl;
+diff --git a/src/Common/utl/src/Utl.cc b/src/Common/utl/src/Utl.cc
+index 3423fcf..aa9c7bd 100644
+--- a/src/Common/utl/src/Utl.cc
++++ b/src/Common/utl/src/Utl.cc
+@@ -77,12 +77,17 @@ void Utl::rmSpaces(string &str)
+ 
+ bool Utl::isHexNumber(const string& str)
+ {
+-  if(str.length()<=2) { return false; }
+-  if(str[0] != '0' || str[1] != 'x' ) return false;
+-    
+-  for (size_t i=2;i<str.length();i++)
++  size_t i = 0;
++  if(str.length()<=1) { return false; }
++  if(str[0] == '-') { i=1; }
++  if(str.length()<=i+2) { return false; }
++  if(str[i] != '0' || str[i + 1] != 'x' ) return false;
++  i = i + 2;
++  for (;i<str.length();i++)
+     { 
+-      if( ! isHexaCode(str[i]) ) return false;
++      if( ! isHexaCode(str[i]) ) {
++        return false;
++      }
+     }
+   return true;
+ }
+@@ -102,7 +107,7 @@ bool Utl::getValueAfter (string & vstr, size_t ifrom, long *val)
+ bool Utl::isAddr(const string& str) 
+ { 
+   /* Specificity of Address in MSP430 */
+-  if (Arch::getArchitectureName() == "MSP430")
++  if (Arch::getArchitectureName() == "MSP430" || Arch::getArchitectureName() == "RISCV")
+     {
+       if(str.length() <= 2) return false;
+       if(str[0] != '0' || str[1] != 'x' ) return false;
+diff --git a/src/HeptaneAnalysis/GNUmakefile b/src/HeptaneAnalysis/GNUmakefile
+index 6c7eaf2..ad11998 100755
+--- a/src/HeptaneAnalysis/GNUmakefile
++++ b/src/HeptaneAnalysis/GNUmakefile
+@@ -12,6 +12,7 @@ obj/StackAnalysis.o obj/AddressAnalysis.o obj/MIPSAddressAnalysis.o obj/ARMAddre
+ obj/PipelineAnalysis.o obj/MIPSPipelineAnalysis.o obj/InstructionPipeline.o obj/ARMPipelineAnalysis.o obj/ARMRegState.o obj/MSP430PipelineAnalysis.o obj/RISCVPipelineAnalysis.o \
+ obj/StackInfoAttribute.o obj/DummyAnalysis.o \
+ obj/SESERegion.o obj/SESEAnalysis.o \
++obj/SaveFreq.o \
+ obj/main.o
+ 
+ vbin=../../bin/HeptaneAnalysis
+diff --git a/src/HeptaneAnalysis/src/Generic/Config.cc b/src/HeptaneAnalysis/src/Generic/Config.cc
+index 1f47abe..066aaaa 100755
+--- a/src/HeptaneAnalysis/src/Generic/Config.cc
++++ b/src/HeptaneAnalysis/src/Generic/Config.cc
+@@ -39,6 +39,7 @@
+ #include "Specific/PipelineAnalysis/MSP430PipelineAnalysis.h"
+ #include "Specific/PipelineAnalysis/RISCVPipelineAnalysis.h"
+ #include "Specific/SESEAnalysis/SESEAnalysis.h"
++#include "Specific/SaveFreq/SaveFreq.h"
+ #include "arch.h"
+ #include "Specific/DummyAnalysis/DummyAnalysis.h"
+ #include "Generic/Timer.h"
+@@ -301,6 +302,7 @@ ParamAnalysis * Config::getParameters(string directive, string input_output_dir,
+   if (directive == "DCACHE") { return new ParamDCache (analysis); }
+   if (directive == "PIPELINE") { return  new ParamPipeline (analysis); }
+   if (directive == "IPET") { return  new ParamIPET (analysis); }
++  if (directive == "SAVEFREQ") { return new ParamSaveFreq (analysis); }
+   // Fatal error otherwise.
+   string error_msg = "Config: unknown analysis type " + directive;
+   Logger::addFatal (error_msg);
+@@ -399,6 +401,11 @@ Analysis* Config::mkAnalyzerObject(string directive, Program *p, ParamAnalysis *
+       ParamIPET *ps = (ParamIPET *) pa;
+       return new IPETAnalysis (p, ps->solver, ps->pipeline, ps->attach_WCET_info, ps->generate_node_freq, getNbICacheLevels (), getNbDCacheLevels (), cache_params);
+     }
++  if (directive == "SAVEFREQ")
++    {
++      ParamSaveFreq *pm = (ParamSaveFreq *) pa;
++      return new SaveFreq (p, pm->output_file);
++    }
+ 
+   // Already testesd before in getParameters() ?
+   string error_msg = "Config: unknown analysis type " + directive;
+@@ -754,6 +761,11 @@ ParamSimplePrint::ParamSimplePrint (XmlTag const &tag):
+   this->printWCETinfo = (s == ON);
+ }
+ 
++ParamSaveFreq::ParamSaveFreq (XmlTag const &tag):
++  ParamAnalysis (tag)
++{
++}
++
+ // CodeLine+HtmlPrint
+ // CodeLine attaches line information to basic blocks
+ // Htmlprint generates a Html after WCET estimation to identify the critical path
+diff --git a/src/HeptaneAnalysis/src/Generic/Config.h b/src/HeptaneAnalysis/src/Generic/Config.h
+index 8d4d278..2598eb0 100755
+--- a/src/HeptaneAnalysis/src/Generic/Config.h
++++ b/src/HeptaneAnalysis/src/Generic/Config.h
+@@ -338,4 +338,10 @@ public:
+   ParamSESEAnalysis(XmlTag const &tag);
+ };
+ 
++class ParamSaveFreq:public ParamAnalysis
++{
++public:
++  ParamSaveFreq (XmlTag const &tag);
++};
++
+ #endif
+diff --git a/src/HeptaneAnalysis/src/Specific/IPETAnalysis/IPETAnalysis.cc b/src/HeptaneAnalysis/src/Specific/IPETAnalysis/IPETAnalysis.cc
+index 73bfc6e..27e527c 100755
+--- a/src/HeptaneAnalysis/src/Specific/IPETAnalysis/IPETAnalysis.cc
++++ b/src/HeptaneAnalysis/src/Specific/IPETAnalysis/IPETAnalysis.cc
+@@ -1031,9 +1031,18 @@ void IPETAnalysis::ComputeNodesExecutionTime_NOPIPELINE_NOCACHE(vector < Node *
+ 	  if (vi[inst]->IsCode())
+ 	    {
+ 	      wcet = wcet + PerfectICacheLatency;
++        if (Arch::isLoad(vi[inst]->GetCode()) || Arch::isStore(vi[inst]->GetCode()))
++          wcet = wcet + PerfectDCacheLatency;
++        string mnemonic;
++        istringstream parse(vi[inst]->GetCode());
++        parse >> mnemonic;
++        if (mnemonic == "div" || mnemonic == "divu" || mnemonic == "rem" || mnemonic == "remu")
++          wcet = wcet + 33;
+ 	    }
+ 	}
+       NonSerialisableIntegerAttribute attr_wcet(wcet);
++      n->SetAttribute("wcet_nocache", attr_wcet);
++
+       for (ic = 0; ic < nc; ic++)
+ 	{
+ 	  contextName = contexts[ic]->getStringId();
+@@ -1316,11 +1325,13 @@ void IPETAnalysis::generateConstraints_back_edges_loops(Cfg * c, ostringstream &
+ 	  vs.push_back("");
+ 	  vcst.push_back(0L);
+ 	  vector < Node * >vn = CurrentLoop->GetAllNodesNotNested();
++    assert(vn.size() > 0);
++    assert(vn[0] == head);
+ 	  for (unsigned int n = 0; n < vn.size(); n++)
+ 	    {
+ 	      Node *node = vn[n];
+ 	      // Modified by LBesnard May 2019: to solve a bug on multi-BB test ( example: for (int i=0 ; i <=n && i < 30; i++)... )
+-	      if ( BBLoopMustBeConstrained(c, node, head, CurrentLoop) || (node == head && vn.size() == 1))  
++	      if ( BBLoopMustBeConstrained(c, node, head, CurrentLoop) || (node == head))  
+ 		{
+ 		  string s = mkVariableNameSolver("n_", node, contextName);
+ 		  vs[vs.size() - 1] = s;
+diff --git a/src/HeptaneExtract/src/Annotations.cc b/src/HeptaneExtract/src/Annotations.cc
+index 4382d49..e4a0f73 100644
+--- a/src/HeptaneExtract/src/Annotations.cc
++++ b/src/HeptaneExtract/src/Annotations.cc
+@@ -94,7 +94,14 @@ static void addAnnotationsFromFileToLoop(LoopTreeNode * tree_node_cfg, XmlTag &
+   ListXmlTag subloops_xml = tree_node_xml.searchChildren("LOOP");
+   if (nb_subloops_cfg != subloops_xml.size())
+     {
+-      Logger::addFatal("addAnnotationsFromFileToLoop: mismatch between number of loops in CFG and XML annotation in cfg ");
++      ostringstream os;
++      os << "addAnnotationsFromFileToLoop: mismatch between number of loops in CFG (";
++      os << nb_subloops_cfg;
++      os << ") and XML annotation (";
++      os << subloops_xml.size();
++      os << ") in cfg ";
++      os << tree_node_cfg->getCfg()->getStringName();
++      Logger::addFatal(os.str());
+     }
+   for (unsigned int l = 0; l < nb_subloops_cfg; l++)
+     {
+@@ -215,7 +222,14 @@ void AttachAnnotationsFromXML(cfglib::Program & cfglib_program, string annotfile
+       ListXmlTag subloops_xml = lt[tag].searchChildren("LOOP");
+       if (nb_subloops_cfg != subloops_xml.size())
+ 	{
+-	  Logger::addFatal("AttachAnnotationsFromXML: mismatch between number of loops in CFG and XML annotation file in cfg " + cfg_name);
++    ostringstream os;
++    os << "AttachAnnotationsFromXML: mismatch between number of loops in CFG (";
++    os << nb_subloops_cfg;
++    os << ") and XML annotation file (";
++    os << subloops_xml.size();
++    os << ") in cfg ";
++    os << cfg_name;
++	  Logger::addFatal(os.str());
+ 	}
+       for (unsigned int l = 0; l < nb_subloops_cfg; l++)
+ 	{
+diff --git a/src/HeptaneExtract/src/ConfigExtract.cc b/src/HeptaneExtract/src/ConfigExtract.cc
+index 4815e3c..c19d25d 100755
+--- a/src/HeptaneExtract/src/ConfigExtract.cc
++++ b/src/HeptaneExtract/src/ConfigExtract.cc
+@@ -159,6 +159,7 @@ void ConfigExtract::CompileAll(ListXmlTag & lt)
+ 
+   string objdumpcmd;
+   objdumpcmd = objdump + " " + objdump_args /* + " -t -d -z  "*/ + prefix_tmpfile + " > " + prefix_tmpfile + ".objdump";
++  cout << objdumpcmd << endl;
+   execute_cmd(objdumpcmd);
+   dbg_extract(cout << "Objdump done (address extraction)" << endl);
+   if (objdump_script != "")
+diff --git a/src/HeptaneExtract/src/HeptaneExtract.cc b/src/HeptaneExtract/src/HeptaneExtract.cc
+index 6d79a17..78d8388 100755
+--- a/src/HeptaneExtract/src/HeptaneExtract.cc
++++ b/src/HeptaneExtract/src/HeptaneExtract.cc
+@@ -322,7 +322,7 @@ build_heptane_cfg(cfglib::Program & cfglib_program, const set < t_address > &bb_
+       info.setPrecision(true);
+       ostringstream ossCodeAdr, ossSize;
+       ossCodeAdr << current_instruction.addr;
+-      ossSize << Arch::getInstructionSize();
++      ossSize << current_instruction.size;
+       info.addAdrSize(ossCodeAdr.str(), ossSize.str());
+       ossCodeAdr.str("");
+       ossSize.str("");
+@@ -380,6 +380,10 @@ build_heptane_cfg(cfglib::Program & cfglib_program, const set < t_address > &bb_
+ 		{
+ 		  cfglib::Node * ncur = address_to_node[curbb_start_addr];
+ 		  cfglib::Node * nsuc = address_to_node[current_addr];
++                  if (!nsuc) {
++                        cout << "Unable to find successor node for address " << std::hex << current_addr << std::dec << endl;
++                        return false;
++                  }
+ 		  cfgcur->CreateNewEdge(ncur, nsuc);
+ 		}
+ 
+@@ -405,6 +409,10 @@ build_heptane_cfg(cfglib::Program & cfglib_program, const set < t_address > &bb_
+ 			  }
+ 			  assert(false);
+ 			  } */
++                      if (!nsuc) {
++                              cout << "Unable to find successor node for address " << std::hex << (*it) << std::dec << endl;
++                              return false;
++                      }
+ 		      cfgcur->CreateNewEdge(ncur, nsuc);
+ 		    }
+ 		}
+@@ -831,8 +839,10 @@ static void BuildCfg(const ConfigExtract & config)
+ 
+       if (Arch::isFunction(line))	// function
+ 	{
+-	  // if it is not the first function
+-	  if (function.name != "")
++          ObjdumpFunction new_function = Arch::parseFunction(line);
++          if (cfglib_program.GetCfgByName(new_function.name)) {
++	    // if it is not the first function
++	    if (function.name != "")
+ 	    {
+ 	      // build the previously parsed function
+ 	      if (build_heptane_cfg(cfglib_program, bb_start_addr, instructions, function, succs, instrWithWords, MetaInstructionsTable))
+@@ -844,11 +854,14 @@ static void BuildCfg(const ConfigExtract & config)
+ 		  MetaInstructionsTable.clear();
+ 		}
+ 	    }
+-	  function = Arch::parseFunction(line);
++	    function = new_function;
++            cout << " Parsing function " << function.name << " at address " << std::hex << function.addr << std::dec << endl;
++          }
+ 	}
+       else if (Arch::isInstruction(line))	// instruction
+ 	{
+ 	  ObjdumpInstruction instr = Arch::parseInstruction(line);
++          cout << "  Instruction: " << instr.asm_code << " at address " << std::hex << instr.addr << std::dec << endl;
+ 
+ 	  // .word for ARM are not attached as instruction but as an attribute of an instruction
+ 	  if (isARMArchi && Arch::isWord(instr))
+@@ -859,13 +872,13 @@ static void BuildCfg(const ConfigExtract & config)
+ 
+ 	  if (Arch::isCall(instr))
+ 	    {
+-	      t_address addr_next_bb = instr.addr + Arch::getInstructionSize() + Arch::getNBInstrInDelaySlot() * Arch::getInstructionSize();
++	      t_address addr_next_bb = instr.addr + instr.size + Arch::getNBInstrInDelaySlot() * Arch::getInstructionSize();
+ 	      bb_start_addr.insert(addr_next_bb);
+ 	      succs[instr.addr].insert(addr_next_bb);
+ 	    }
+ 	  else if (Arch::isReturn(instr))
+ 	    {
+-	      t_address addr_next_bb = instr.addr + Arch::getInstructionSize() + Arch::getNBInstrInDelaySlot() * Arch::getInstructionSize();
++	      t_address addr_next_bb = instr.addr + instr.size + Arch::getNBInstrInDelaySlot() * Arch::getInstructionSize();
+ 	      bb_start_addr.insert(addr_next_bb);
+ 	    }
+ 	  else if (Arch::isUnconditionalJump(instr))
+@@ -877,7 +890,7 @@ static void BuildCfg(const ConfigExtract & config)
+ 		}
+ 	      else
+ 		{
+-		  addr_next_bb = instr.addr + Arch::getInstructionSize() + Arch::getNBInstrInDelaySlot() * Arch::getInstructionSize();
++		  addr_next_bb = instr.addr + instr.size + Arch::getNBInstrInDelaySlot() * Arch::getInstructionSize();
+ 		}
+ 	      bb_start_addr.insert(addr_next_bb);
+ 
+@@ -894,7 +907,7 @@ static void BuildCfg(const ConfigExtract & config)
+ 		}
+ 	      else
+ 		{
+-		  addr_next_bb = instr.addr + Arch::getInstructionSize() + Arch::getNBInstrInDelaySlot() * Arch::getInstructionSize();
++		  addr_next_bb = instr.addr + instr.size + Arch::getNBInstrInDelaySlot() * Arch::getInstructionSize();
+ 		}
+ 	      bb_start_addr.insert(addr_next_bb);
+ 	      succs[instr.addr].insert(addr_next_bb);
